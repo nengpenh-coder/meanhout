@@ -103,7 +103,12 @@ form button { width: 100%; margin-top: 14px; }
   var tg = window.Telegram && window.Telegram.WebApp;
   var inTelegram = !!(tg && tg.initData);
   var main = document.getElementById("main");
-  var token = new URLSearchParams(location.search).get("t") || (inTelegram && tg.initDataUnsafe.start_param) || "";
+  var HOME = '<section class="glass end"><h2>MEAN HOUT</h2><p>សូមវាយ /payment ឬ /balance ក្នុង Chat ជាមួយ Bot</p></section>';
+  var params = new URLSearchParams(location.search);
+  var start = (inTelegram && tg.initDataUnsafe.start_param) || "";
+  var token = params.get("t") || start;
+  // f + លេខសម្ងាត់ = ទម្រង់ /new /edit /delete
+  var key = params.get("k") || (/^f[a-f0-9]{32}$/.test(start) ? start.slice(1) : "");
   var endAt = 0, live = false, busy = 0;
 
   if (inTelegram) {
@@ -113,16 +118,51 @@ form button { width: 100%; margin-top: 14px; }
     try { tg.disableVerticalSwipes(); } catch (e) {}
   }
 
-  function api(action, data) {
+  function api(action, data, ms) {
     var body = { api: action, t: token };
     for (var k in data || {}) body[k] = data[k];
     var stop = new AbortController();
-    var wait = setTimeout(function () { stop.abort(); }, 25000);
+    var wait = setTimeout(function () { stop.abort(); }, ms || 25000);
     return fetch(API, { method: "POST", body: JSON.stringify(body), signal: stop.signal })
       .then(function (r) { return r.json(); })
       .then(function (r) { if (r.error) throw new Error("api"); return r; })
       .finally(function () { clearTimeout(wait); });
   }
+
+  // ទម្រង់របស់ Owner/Admin ហៅ google.script.run ដូចនៅលើ Google ដែរ
+  function runner(ok, bad) {
+    return new Proxy({}, { get: function (_, name) {
+      if (name === "withSuccessHandler") return function (f) { return runner(f, bad); };
+      if (name === "withFailureHandler") return function (f) { return runner(ok, f); };
+      return function () {
+        api("run", { fn: name, args: [].slice.call(arguments) }, 180000).then(function (r) {
+          if (r.ok) { if (ok) ok(r.value); } else if (bad) bad(new Error(r.message));
+        }, function () { if (bad) bad(new Error("មានបញ្ហាភ្ជាប់។ សូមសាកម្ដងទៀត។")); });
+      };
+    } });
+  }
+  function openForm(key) {
+    var device = "";
+    window.google = { script: { run: runner(), host: { close: function () { if (inTelegram) tg.close(); } } } };
+    window.showPage = function (html) {
+      var d = new DOMParser().parseFromString(html, "text/html"), run = [];
+      d.querySelectorAll("script").forEach(function (x) { run.push(x.textContent); x.remove(); });
+      document.querySelectorAll("head style").forEach(function (x) { x.remove(); });
+      d.querySelectorAll("head link, head style").forEach(function (x) { document.head.appendChild(document.importNode(x, true)); });
+      document.body.innerHTML = d.body.innerHTML;
+      run.forEach(function (t) { var x = document.createElement("script"); x.textContent = t; document.body.appendChild(x); });
+    };
+    try { device = localStorage.getItem("mh_device") || ""; } catch (e) {}
+    if (!/^[a-f0-9]{32}$/.test(device)) {
+      device = [].map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+      try { localStorage.setItem("mh_device", device); } catch (e) {}
+    }
+    google.script.run.withSuccessHandler(window.showPage).withFailureHandler(function (e) {
+      main.innerHTML = '<div class="one mid"><section class="glass end"><h2></h2></section></div>';
+      main.querySelector("h2").textContent = e.message;
+    }).openNewCustomerForm(key, device);
+  }
+  if (key) { openForm(key); return; }
 
   function show(html, seconds) {
     main.innerHTML = html;
@@ -207,7 +247,7 @@ form button { width: 100%; margin-top: 14px; }
   setInterval(tick, 1000);
   setInterval(check, 4000);
   document.addEventListener("visibilitychange", check);
-  if (/^[a-f0-9]{32}$/.test(token)) load(); else finish();
+  if (/^[a-f0-9]{32}$/.test(token)) load(); else if (token) finish(); else main.innerHTML = HOME;
 })();
 </script>
 </body>
